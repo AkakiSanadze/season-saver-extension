@@ -3,146 +3,290 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
   <title>Season Saver</title>
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
   <div class="container">
-    <header>
-      <div class="header-text">
-        <h1>Season Saver <span class="version-badge" id="appVersion">v1.1.0</span></h1>
-        <p class="subtitle">Save and restore your sessions</p>
+    <!-- Header -->
+    <header class="app-header">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
+            <polyline points="17 21 17 13 7 13 7 21"></polyline>
+            <polyline points="7 3 7 8 15 8"></polyline>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1>Season Saver <span class="version-badge" id="appVersion">v1.1.0</span></h1>
+          <p class="subtitle">Smart browser tab & session manager</p>
+        </div>
       </div>
       <div class="theme-selector">
-        <label for="themeSelect" class="theme-label">Theme:</label>
-        <select id="themeSelect">
-          <option value="system">System</option>
-          <option value="light">Light</option>
-          <option value="dark">Dark</option>
+        <label for="themeSelect" class="sr-only">Theme</label>
+        <select id="themeSelect" title="Select UI theme">
+          <option value="system">🌓 System</option>
+          <option value="light">☀️ Light</option>
+          <option value="dark">🌙 Dark</option>
         </select>
       </div>
     </header>
 
     <!-- Statistics Section -->
-    <section class="stats-section">
-      <div class="stat-item">
+    <section class="stats-section" aria-label="Session statistics">
+      <div class="stat-card">
         <span class="stat-value" id="totalSessions">0</span>
         <span class="stat-label">Sessions</span>
       </div>
-      <div class="stat-item">
+      <div class="stat-card">
         <span class="stat-value" id="totalTabs">0</span>
         <span class="stat-label">Total Tabs</span>
       </div>
-      <div class="stat-item">
+      <div class="stat-card" title="Most frequently restored session">
         <span class="stat-value" id="mostUsed">-</span>
         <span class="stat-label">Most Used</span>
       </div>
     </section>
 
-    <!-- Save Section -->
-    <section class="save-section">
+    <!-- Save Current Window Tabs Section -->
+    <section class="save-section" aria-label="Save current session">
+      <div class="save-header">
+        <span class="save-title">Save Current Window</span>
+        <span class="live-tab-badge" id="tabCountBadge" title="Tabs in current window">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+            <line x1="3" y1="9" x2="21" y2="9"></line>
+            <line x1="9" y1="21" x2="9" y2="9"></line>
+          </svg>
+          <span id="tabCount">0</span> tabs
+        </span>
+      </div>
+
       <div class="save-row">
-        <input type="text" id="sessionName" placeholder="Session name..." maxlength="50">
-        <button id="saveBtn">Save</button>
-        <span class="tab-info"><span id="tabCount">0</span> tabs</span>
-        <button id="quickSaveBtn" class="quick-save-btn" title="Quick save">⚡</button>
+        <!-- New Session Color Selector -->
+        <div class="new-color-picker" id="newColorPicker" title="Choose session color tag">
+          <button type="button" class="color-dot selected" data-color="default" style="--dot-color: #3b82f6;" aria-label="Blue color"></button>
+          <button type="button" class="color-dot" data-color="green" style="--dot-color: #10b981;" aria-label="Green color"></button>
+          <button type="button" class="color-dot" data-color="orange" style="--dot-color: #f59e0b;" aria-label="Orange color"></button>
+          <button type="button" class="color-dot" data-color="red" style="--dot-color: #ef4444;" aria-label="Red color"></button>
+          <button type="button" class="color-dot" data-color="purple" style="--dot-color: #8b5cf6;" aria-label="Purple color"></button>
+          <button type="button" class="color-dot" data-color="teal" style="--dot-color: #06b6d4;" aria-label="Teal color"></button>
+        </div>
+
+        <div class="save-input-wrap">
+          <input type="text" id="sessionName" placeholder="Session name (e.g. Work, Research)..." maxlength="50" autocomplete="off">
+        </div>
+      </div>
+
+      <div class="save-actions">
+        <button id="saveBtn" class="btn btn-primary" title="Save current window tabs">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
+            <polyline points="17 21 17 13 7 13 7 21"></polyline>
+            <polyline points="7 3 7 8 15 8"></polyline>
+          </svg>
+          <span>Save Session</span>
+        </button>
+        <button id="quickSaveBtn" class="btn btn-secondary quick-btn" title="Quick save with auto date-stamp">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+          </svg>
+          <span>Quick Save</span>
+        </button>
       </div>
     </section>
 
-    <!-- Search and Filter Section -->
-    <section class="filter-section">
-      <div class="filter-row">
+    <!-- Search, Filter & Sort Section -->
+    <section class="filter-section" aria-label="Filter and sort sessions">
+      <div class="filter-controls">
         <div class="search-box">
-          <input type="text" id="searchInput" placeholder="Search...">
+          <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input type="text" id="searchInput" placeholder="Search sessions or tabs..." autocomplete="off">
+          <button type="button" id="clearSearchBtn" class="clear-search-btn" title="Clear search" aria-label="Clear search" style="display: none;">&times;</button>
         </div>
-        <div class="filter-tabs">
-          <button class="filter-btn active" data-filter="all">All</button>
-          <button class="filter-btn" data-filter="today">Today</button>
-          <button class="filter-btn" data-filter="week">Week</button>
-          <button class="filter-btn" data-filter="month">Month</button>
-        </div>
+
         <div class="sort-box">
           <select id="sortSelect" title="Sort sessions">
-            <option value="date-desc">Newest</option>
-            <option value="date-asc">Oldest</option>
-            <option value="tabs-desc">Most tabs</option>
-            <option value="tabs-asc">Least tabs</option>
-            <option value="name-asc">Name A-Z</option>
-            <option value="name-desc">Name Z-A</option>
-            <option value="used-desc">Recently used</option>
+            <option value="custom">⇅ Custom Order</option>
+            <option value="date-desc">🕒 Newest first</option>
+            <option value="date-asc">⏳ Oldest first</option>
+            <option value="tabs-desc">📑 Most tabs</option>
+            <option value="tabs-asc">📄 Least tabs</option>
+            <option value="name-asc">🔤 Name (A-Z)</option>
+            <option value="name-desc">🔤 Name (Z-A)</option>
+            <option value="used-desc">🔥 Recently used</option>
           </select>
         </div>
       </div>
+
+      <div class="filter-tabs" role="tablist">
+        <button class="filter-btn active" data-filter="all" role="tab" aria-selected="true">All</button>
+        <button class="filter-btn" data-filter="today" role="tab" aria-selected="false">Today</button>
+        <button class="filter-btn" data-filter="week" role="tab" aria-selected="false">This Week</button>
+        <button class="filter-btn" data-filter="month" role="tab" aria-selected="false">This Month</button>
+      </div>
     </section>
 
-    <!-- Sessions Section -->
-    <section class="sessions-section">
+    <!-- Saved Sessions Section -->
+    <section class="sessions-section" aria-label="Saved sessions list">
       <div class="sessions-header">
-        <h2>Saved Sessions</h2>
+        <div class="sessions-title-wrap">
+          <h2>Saved Sessions</h2>
+          <span class="count-pill" id="sessionsCountBadge">0</span>
+        </div>
         <div class="sessions-actions">
-          <button id="importBtn" class="text-btn" title="Import sessions">Import</button>
-          <button id="exportBtn" class="text-btn" title="Export sessions">Export</button>
+          <button id="importBtn" class="icon-text-btn" title="Import sessions from JSON file">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            <span>Import</span>
+          </button>
+          <button id="exportBtn" class="icon-text-btn" title="Export all sessions as JSON">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="17 8 12 3 7 8"></polyline>
+              <line x1="12" y1="3" x2="12" y2="15"></line>
+            </svg>
+            <span>Export</span>
+          </button>
         </div>
       </div>
-      <div id="sessionsList" class="sessions-list">
-        <!-- Sessions will be populated here -->
+
+      <div id="sessionsList" class="sessions-list" role="list">
+        <!-- Sessions populated dynamically by popup.js -->
       </div>
-      <p id="noSessions" class="no-sessions">No saved sessions yet</p>
+
+      <div id="noSessions" class="no-sessions" style="display: none;">
+        <div class="empty-icon">
+          <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
+            <circle cx="10" cy="14" r="2"></circle>
+          </svg>
+        </div>
+        <p class="empty-title">No sessions found</p>
+        <p class="empty-subtitle">Save your current tabs above or adjust your search filter</p>
+      </div>
     </section>
   </div>
 
-  <!-- Edit Modal -->
-  <div id="editModal" class="modal">
-    <div class="modal-content">
-      <div class="modal-header">
-        <h3>Edit Session</h3>
-        <button class="modal-close" id="closeEditModal">&times;</button>
+  <!-- Native Accessible Edit Dialog -->
+  <dialog id="editModal" class="modal-dialog" closedby="any" aria-labelledby="editModalTitle">
+    <div class="dialog-content">
+      <div class="dialog-header">
+        <h3 id="editModalTitle">Edit Session</h3>
+        <button type="button" class="dialog-close-btn" id="closeEditModal" aria-label="Close dialog">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
       </div>
-      <div class="modal-body">
+
+      <div class="dialog-body">
         <div class="form-group">
           <label for="editSessionName">Session Name</label>
-          <input type="text" id="editSessionName" maxlength="50">
+          <input type="text" id="editSessionName" maxlength="50" autocomplete="off">
         </div>
+
         <div class="form-group">
           <label>Color Tag</label>
-          <div class="color-picker" id="colorPicker">
-            <button type="button" class="color-option color-default" data-color="default" title="Default blue color"></button>
-            <button type="button" class="color-option color-green" data-color="green" title="Green color"></button>
-            <button type="button" class="color-option color-orange" data-color="orange" title="Orange color"></button>
-            <button type="button" class="color-option color-red" data-color="red" title="Red color"></button>
-            <button type="button" class="color-option color-purple" data-color="purple" title="Purple color"></button>
-            <button type="button" class="color-option color-teal" data-color="teal" title="Teal color"></button>
+          <div class="color-picker" id="colorPicker" role="radiogroup" aria-label="Session color tag">
+            <button type="button" class="color-option color-default" data-color="default" title="Blue" aria-label="Blue color"></button>
+            <button type="button" class="color-option color-green" data-color="green" title="Green" aria-label="Green color"></button>
+            <button type="button" class="color-option color-orange" data-color="orange" title="Orange" aria-label="Orange color"></button>
+            <button type="button" class="color-option color-red" data-color="red" title="Red" aria-label="Red color"></button>
+            <button type="button" class="color-option color-purple" data-color="purple" title="Purple" aria-label="Purple color"></button>
+            <button type="button" class="color-option color-teal" data-color="teal" title="Teal" aria-label="Teal color"></button>
           </div>
         </div>
+
         <div class="form-group">
-          <label>Tabs (<span id="tabsInEdit">0</span>)</label>
+          <div class="tabs-header-wrap">
+            <label>Tabs (<span id="tabsInEdit">0</span>)</label>
+            <span class="help-hint">Click ✕ to remove unwanted tabs from this session</span>
+          </div>
           <div class="tabs-list" id="tabsListInEdit">
-            <!-- Tabs will be populated here -->
+            <!-- Tabs populated dynamically -->
           </div>
         </div>
       </div>
-      <div class="modal-footer">
-        <button class="btn btn-secondary" id="cancelEditBtn">Cancel</button>
-        <button class="btn btn-primary" id="saveEditBtn">Save Changes</button>
+
+      <div class="dialog-footer">
+        <button type="button" class="btn btn-secondary" id="cancelEditBtn">Cancel</button>
+        <button type="button" class="btn btn-primary" id="saveEditBtn">Save Changes</button>
       </div>
     </div>
-  </div>
+  </dialog>
 
-  <!-- Context Menu -->
-  <div id="contextMenu" class="context-menu">
-    <button class="context-item" data-action="restore">🔄 Restore</button>
-    <button class="context-item" data-action="edit">✏️ Edit</button>
-    <button class="context-item" data-action="duplicate">📋 Duplicate</button>
-    <button class="context-item" data-action="export">📤 Export</button>
+  <!-- Modern Floating Context Menu -->
+  <div id="contextMenu" class="context-menu" role="menu" aria-hidden="true">
+    <button type="button" class="context-item" data-action="restore" role="menuitem">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="23 4 23 10 17 10"></polyline>
+        <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+      </svg>
+      <span>Restore in this window</span>
+    </button>
+    <button type="button" class="context-item" data-action="restore-new-window" role="menuitem">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+        <line x1="8" y1="21" x2="16" y2="21"></line>
+        <line x1="12" y1="17" x2="12" y2="21"></line>
+      </svg>
+      <span>Restore in new window</span>
+    </button>
+    <button type="button" class="context-item" data-action="add-current-tab" role="menuitem">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="12" y1="5" x2="12" y2="19"></line>
+        <line x1="5" y1="12" x2="19" y2="12"></line>
+      </svg>
+      <span>Add active tab to session</span>
+    </button>
     <div class="context-divider"></div>
-    <button class="context-item context-danger" data-action="delete">🗑️ Delete</button>
+    <button type="button" class="context-item" data-action="edit" role="menuitem">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 20h9"></path>
+        <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+      </svg>
+      <span>Edit session</span>
+    </button>
+    <button type="button" class="context-item" data-action="duplicate" role="menuitem">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+      </svg>
+      <span>Duplicate session</span>
+    </button>
+    <button type="button" class="context-item" data-action="export" role="menuitem">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+        <polyline points="17 8 12 3 7 8"></polyline>
+        <line x1="12" y1="3" x2="12" y2="15"></line>
+      </svg>
+      <span>Export this session</span>
+    </button>
+    <div class="context-divider"></div>
+    <button type="button" class="context-item context-danger" data-action="delete" role="menuitem">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="3 6 5 6 21 6"></polyline>
+        <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+      </svg>
+      <span>Delete session</span>
+    </button>
   </div>
 
-  <!-- Toast Container -->
-  <div id="toastContainer"></div>
+  <!-- Accessible Toast Container -->
+  <div id="toastContainer" class="toast-container" role="status" aria-live="polite"></div>
 
   <!-- Hidden file input for import -->
-  <input type="file" id="importFileInput" accept=".json" title="Import sessions from JSON file">
+  <input type="file" id="importFileInput" accept=".json" class="sr-only" title="Import sessions from JSON file">
 
   <script src="popup.js"></script>
 </body>
