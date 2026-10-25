@@ -1,0 +1,14 @@
+# Operating System files
+.DS_Store
+Thumbs.db
+
+# Node dependencies
+node_modules/
+package-lock.json
+
+# Local backups and exports containing personal data
+Saved v1/
+season-saver-backup-*.json
+
+# Logs
+*.log

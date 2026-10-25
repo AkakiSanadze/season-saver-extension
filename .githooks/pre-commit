@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Git pre-commit hook to automatically increment extension version on update
+
+# Check if there are staged changes
+STAGED_FILES=$(git diff --cached --name-only)
+if [ -z "$STAGED_FILES" ]; then
+  exit 0
+fi
+
+# Check if version was already manually updated in manifest.json
+VERSION_ALREADY_BUMPED=$(git diff --cached -U0 manifest.json 2>/dev/null | grep -E '^\+[ ]*"version"')
+
+if [ -n "$VERSION_ALREADY_BUMPED" ]; then
+  # Version was already bumped manually in this commit
+  exit 0
+fi
+
+# Check if any functional extension files are modified:
+# popup.js, popup.html, popup.css, background.js, manifest.json, icons/, etc.
+CODE_FILES_MODIFIED=$(echo "$STAGED_FILES" | grep -E '\.(js|html|css|json|png|svg)$' | grep -v 'package.json' | grep -v 'package-lock.json')
+
+if [ -n "$CODE_FILES_MODIFIED" ]; then
+  echo "--------------------------------------------------------"
+  echo "⚙️  Auto-bumping version on update..."
+  node scripts/bump-version.js patch
+  git add manifest.json package.json
+  echo "✅ Staged new version in manifest.json and package.json"
+  echo "--------------------------------------------------------"
+fi
+
+exit 0

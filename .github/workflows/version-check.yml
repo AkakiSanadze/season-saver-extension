@@ -1,0 +1,52 @@
+name: Version & Release Check
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: write
+
+jobs:
+  verify-and-tag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Verify Manifest & Package Versions Match
+        id: version_check
+        run: |
+          MANIFEST_VER=$(node -e "console.log(JSON.parse(require('fs').readFileSync('manifest.json')).version)")
+          PKG_VER=$(node -e "console.log(JSON.parse(require('fs').readFileSync('package.json')).version)")
+          echo "Manifest version: $MANIFEST_VER"
+          echo "Package version: $PKG_VER"
+          if [ "$MANIFEST_VER" != "$PKG_VER" ]; then
+            echo "Error: Version mismatch between manifest.json ($MANIFEST_VER) and package.json ($PKG_VER)"
+            exit 1
+          fi
+          echo "version=$MANIFEST_VER" >> $GITHUB_OUTPUT
+
+      - name: Create Git Tag if New Version
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          TAG_NAME="v${{ steps.version_check.outputs.version }}"
+          if git rev-parse "$TAG_NAME" >/dev/null 2>&1; then
+            echo "Tag $TAG_NAME already exists, skipping tag creation."
+          else
+            echo "Creating tag $TAG_NAME..."
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git tag -a "$TAG_NAME" -m "Release $TAG_NAME"
+            git push origin "$TAG_NAME"
+            echo "✓ Tag $TAG_NAME pushed successfully."
+          fi

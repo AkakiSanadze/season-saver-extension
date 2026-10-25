@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Season Saver</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="header-text">
+        <h1>Season Saver <span class="version-badge" id="appVersion">v1.1.0</span></h1>
+        <p class="subtitle">Save and restore your sessions</p>
+      </div>
+      <div class="theme-selector">
+        <label for="themeSelect" class="theme-label">Theme:</label>
+        <select id="themeSelect">
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </div>
+    </header>
+
+    <!-- Statistics Section -->
+    <section class="stats-section">
+      <div class="stat-item">
+        <span class="stat-value" id="totalSessions">0</span>
+        <span class="stat-label">Sessions</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-value" id="totalTabs">0</span>
+        <span class="stat-label">Total Tabs</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-value" id="mostUsed">-</span>
+        <span class="stat-label">Most Used</span>
+      </div>
+    </section>
+
+    <!-- Save Section -->
+    <section class="save-section">
+      <div class="save-row">
+        <input type="text" id="sessionName" placeholder="Session name..." maxlength="50">
+        <button id="saveBtn">Save</button>
+        <span class="tab-info"><span id="tabCount">0</span> tabs</span>
+        <button id="quickSaveBtn" class="quick-save-btn" title="Quick save">⚡</button>
+      </div>
+    </section>
+
+    <!-- Search and Filter Section -->
+    <section class="filter-section">
+      <div class="filter-row">
+        <div class="search-box">
+          <input type="text" id="searchInput" placeholder="Search...">
+        </div>
+        <div class="filter-tabs">
+          <button class="filter-btn active" data-filter="all">All</button>
+          <button class="filter-btn" data-filter="today">Today</button>
+          <button class="filter-btn" data-filter="week">Week</button>
+          <button class="filter-btn" data-filter="month">Month</button>
+        </div>
+        <div class="sort-box">
+          <select id="sortSelect" title="Sort sessions">
+            <option value="date-desc">Newest</option>
+            <option value="date-asc">Oldest</option>
+            <option value="tabs-desc">Most tabs</option>
+            <option value="tabs-asc">Least tabs</option>
+            <option value="name-asc">Name A-Z</option>
+            <option value="name-desc">Name Z-A</option>
+            <option value="used-desc">Recently used</option>
+          </select>
+        </div>
+      </div>
+    </section>
+
+    <!-- Sessions Section -->
+    <section class="sessions-section">
+      <div class="sessions-header">
+        <h2>Saved Sessions</h2>
+        <div class="sessions-actions">
+          <button id="importBtn" class="text-btn" title="Import sessions">Import</button>
+          <button id="exportBtn" class="text-btn" title="Export sessions">Export</button>
+        </div>
+      </div>
+      <div id="sessionsList" class="sessions-list">
+        <!-- Sessions will be populated here -->
+      </div>
+      <p id="noSessions" class="no-sessions">No saved sessions yet</p>
+    </section>
+  </div>
+
+  <!-- Edit Modal -->
+  <div id="editModal" class="modal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3>Edit Session</h3>
+        <button class="modal-close" id="closeEditModal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label for="editSessionName">Session Name</label>
+          <input type="text" id="editSessionName" maxlength="50">
+        </div>
+        <div class="form-group">
+          <label>Color Tag</label>
+          <div class="color-picker" id="colorPicker">
+            <button type="button" class="color-option color-default" data-color="default" title="Default blue color"></button>
+            <button type="button" class="color-option color-green" data-color="green" title="Green color"></button>
+            <button type="button" class="color-option color-orange" data-color="orange" title="Orange color"></button>
+            <button type="button" class="color-option color-red" data-color="red" title="Red color"></button>
+            <button type="button" class="color-option color-purple" data-color="purple" title="Purple color"></button>
+            <button type="button" class="color-option color-teal" data-color="teal" title="Teal color"></button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Tabs (<span id="tabsInEdit">0</span>)</label>
+          <div class="tabs-list" id="tabsListInEdit">
+            <!-- Tabs will be populated here -->
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="cancelEditBtn">Cancel</button>
+        <button class="btn btn-primary" id="saveEditBtn">Save Changes</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Context Menu -->
+  <div id="contextMenu" class="context-menu">
+    <button class="context-item" data-action="restore">🔄 Restore</button>
+    <button class="context-item" data-action="edit">✏️ Edit</button>
+    <button class="context-item" data-action="duplicate">📋 Duplicate</button>
+    <button class="context-item" data-action="export">📤 Export</button>
+    <div class="context-divider"></div>
+    <button class="context-item context-danger" data-action="delete">🗑️ Delete</button>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toastContainer"></div>
+
+  <!-- Hidden file input for import -->
+  <input type="file" id="importFileInput" accept=".json" title="Import sessions from JSON file">
+
+  <script src="popup.js"></script>
+</body>
+</html>
