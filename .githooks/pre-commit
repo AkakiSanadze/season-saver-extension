@@ -16,15 +16,15 @@ if [ -n "$VERSION_ALREADY_BUMPED" ]; then
 fi
 
 # Check if any functional extension files are modified:
-# popup.js, popup.html, popup.css, background.js, manifest.json, icons/, etc.
-CODE_FILES_MODIFIED=$(echo "$STAGED_FILES" | grep -E '\.(js|html|css|json|png|svg)$' | grep -v 'package.json' | grep -v 'package-lock.json')
+# manifest.json, background.js, popup.html, popup.css, popup.js, icons/
+CODE_FILES_MODIFIED=$(echo "$STAGED_FILES" | grep -E '^(manifest\.json|background\.js|popup\.(html|css|js)|icons/)')
 
 if [ -n "$CODE_FILES_MODIFIED" ]; then
   echo "--------------------------------------------------------"
   echo "⚙️  Auto-bumping version on update..."
   node scripts/bump-version.js patch
-  git add manifest.json package.json
-  echo "✅ Staged new version in manifest.json and package.json"
+  git add manifest.json package.json README.md
+  echo "✅ Staged new version in manifest.json, package.json, and README.md"
   echo "--------------------------------------------------------"
 fi
 

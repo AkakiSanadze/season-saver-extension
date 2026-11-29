@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Season Saver",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Save and restore your browser sessions easily",
   "permissions": [
     "tabs",
@@ -9,12 +9,7 @@
     "sidePanel"
   ],
   "side_panel": {
-    "default_path": "popup.html",
-    "default_icon": {
-      "16": "icons/icon16.png",
-      "48": "icons/icon48.png",
-      "128": "icons/icon128.png"
-    }
+    "default_path": "popup.html"
   },
   "action": {
     "default_icon": {

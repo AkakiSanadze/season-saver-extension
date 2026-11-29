@@ -1,52 +1,74 @@
 // Service Worker for Season Saver Extension
 // Handles tab restoration in the background and side panel behavior
 
-// Configure side panel to open on extension action click
-if (chrome.sidePanel?.setPanelBehavior) {
-  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch((err) => {
-    console.warn('Could not set side panel behavior:', err);
+function configureSidePanel() {
+  if (chrome.sidePanel?.setPanelBehavior) {
+    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch((err) => {
+      console.warn('Could not set side panel behavior:', err);
+    });
+  }
+}
+
+configureSidePanel();
+chrome.runtime.onInstalled.addListener(configureSidePanel);
+
+// Fallback click listener only when setPanelBehavior is unavailable
+if (!chrome.sidePanel?.setPanelBehavior) {
+  chrome.action.onClicked.addListener((tab) => {
+    if (chrome.sidePanel?.open && tab?.windowId) {
+      chrome.sidePanel.open({ windowId: tab.windowId }).catch((error) => {
+        console.warn('Failed to open side panel via onClicked:', error);
+      });
+    }
   });
 }
 
-chrome.runtime.onInstalled.addListener(() => {
-  if (chrome.sidePanel?.setPanelBehavior) {
-    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch((err) => {
-      console.warn('Could not set side panel behavior on installed:', err);
-    });
-  }
-});
-
-// Fallback click listener for side panel opening
-chrome.action.onClicked.addListener((tab) => {
-  if (chrome.sidePanel?.open && tab?.windowId) {
-    chrome.sidePanel.open({ windowId: tab.windowId }).catch((error) => {
-      console.warn('Failed to open side panel via onClicked:', error);
-    });
-  }
-});
-
-// Handle messages from popup / sidepanel
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (message.action === 'restoreSession') {
-    restoreSession(message.session, message.sessionId, Boolean(message.inNewWindow))
+// Handle messages from side panel
+chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message?.action === 'restoreSession') {
+    restoreSession(
+      message.session,
+      message.sessionId,
+      Boolean(message.inNewWindow),
+      message.windowId ?? null
+    )
       .then((result) => sendResponse(result))
       .catch((error) => sendResponse({ success: false, error: error.message }));
     return true; // Keep channel open for async response
   }
+  return false;
 });
 
-async function restoreSession(session, sessionId, inNewWindow = false) {
+async function restoreSession(session, sessionId, inNewWindow = false, windowId = null) {
   try {
-    // Get valid URLs from session
-    const urls = (session.urls || []).filter((url) => url && isValidUrl(url));
+    const urls = (session?.urls || []).filter((url) => url && isValidUrl(url));
 
     if (urls.length === 0) {
       return { success: false, error: 'No valid URLs in this session to restore' };
     }
 
+    if (inNewWindow) {
+      await chrome.windows.create({
+        url: urls,
+        focused: true
+      });
+    } else {
+      // Create tabs sequentially to guarantee saved order
+      for (let i = 0; i < urls.length; i++) {
+        const createProps = {
+          url: urls[i],
+          active: i === 0
+        };
+        if (windowId !== null) {
+          createProps.windowId = windowId;
+        }
+        await chrome.tabs.create(createProps);
+      }
+    }
+
     // Update last used timestamp and usage counter in storage
     const { sessions } = await chrome.storage.local.get('sessions');
-    if (sessions && Array.isArray(sessions)) {
+    if (Array.isArray(sessions)) {
       const sessionIndex = sessions.findIndex((s) => s.id === sessionId);
       if (sessionIndex !== -1) {
         sessions[sessionIndex].lastUsed = new Date().toISOString();
@@ -55,27 +77,10 @@ async function restoreSession(session, sessionId, inNewWindow = false) {
       }
     }
 
-    if (inNewWindow) {
-      // Create a brand new browser window with the session URLs
-      await chrome.windows.create({
-        url: urls,
-        focused: true
-      });
-    } else {
-      // Restore in the current browser window
-      const tabPromises = urls.map((url, index) => {
-        return chrome.tabs.create({
-          url: url,
-          active: index === 0 // First tab is focused, others background
-        });
-      });
-      await Promise.all(tabPromises);
-    }
-
     return {
       success: true,
       tabsOpened: urls.length,
-      sessionName: session.name,
+      sessionName: session?.name,
       inNewWindow
     };
   } catch (error) {

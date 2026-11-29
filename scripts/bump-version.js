@@ -9,6 +9,7 @@ const rootDir = path.resolve(__dirname, '..');
 
 const manifestPath = path.join(rootDir, 'manifest.json');
 const pkgPath = path.join(rootDir, 'package.json');
+const readmePath = path.join(rootDir, 'README.md');
 
 const bumpType = (process.argv[2] || 'patch').toLowerCase();
 
@@ -56,4 +57,15 @@ if (fs.existsSync(pkgPath)) {
   fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf8');
 }
 
-console.log(`✓ Version updated from ${currentVersion} to ${nextVersion} (manifest.json & package.json)`);
+if (fs.existsSync(readmePath)) {
+  const readmeRaw = fs.readFileSync(readmePath, 'utf8');
+  const updatedReadme = readmeRaw.replace(
+    /https:\/\/img\.shields\.io\/badge\/version-[0-9]+(?:\.[0-9]+)+-blue\.svg/,
+    `https://img.shields.io/badge/version-${nextVersion}-blue.svg`
+  );
+  if (updatedReadme !== readmeRaw) {
+    fs.writeFileSync(readmePath, updatedReadme, 'utf8');
+  }
+}
+
+console.log(`✓ Version updated from ${currentVersion} to ${nextVersion} (manifest.json, package.json, README.md)`);

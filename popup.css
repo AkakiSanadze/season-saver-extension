@@ -111,7 +111,7 @@ html, body {
   margin: 0 auto;
 }
 
-.sr-only, .visually-hidden {
+.sr-only {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -121,6 +121,10 @@ html, body {
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border-width: 0;
+}
+
+.hidden {
+  display: none !important;
 }
 
 /* ==========================================================================
@@ -307,6 +311,13 @@ html, body {
   background: var(--bg-surface-subtle);
 }
 
+.color-dot.color-default, .color-option.color-default { --dot-color: #3b82f6; }
+.color-dot.color-green,   .color-option.color-green   { --dot-color: #10b981; }
+.color-dot.color-orange,  .color-option.color-orange  { --dot-color: #f59e0b; }
+.color-dot.color-red,     .color-option.color-red     { --dot-color: #ef4444; }
+.color-dot.color-purple,  .color-option.color-purple  { --dot-color: #8b5cf6; }
+.color-dot.color-teal,    .color-option.color-teal    { --dot-color: #06b6d4; }
+
 .color-dot {
   width: 14px;
   height: 14px;
@@ -393,10 +404,6 @@ html, body {
 
 .quick-btn {
   color: var(--accent-orange);
-}
-
-.quick-btn:hover {
-  background: var(--bg-hover);
 }
 
 /* ==========================================================================
@@ -747,10 +754,12 @@ html, body {
   background: var(--primary-hover);
 }
 
-.action-icon-btn.danger-action:hover {
-  background: var(--danger-subtle);
-  color: var(--danger);
-  border-color: var(--danger);
+.toggle-drawer-btn svg {
+  transition: transform var(--transition-fast);
+}
+
+.toggle-drawer-btn[aria-expanded="true"] svg {
+  transform: rotate(180deg);
 }
 
 /* Expandable Tabs Drawer */
@@ -827,6 +836,23 @@ html, body {
 .drawer-tab-remove-btn:hover {
   color: var(--danger);
   background: var(--danger-subtle);
+}
+
+.drawer-tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.drawer-tab-domain {
+  font-size: 9.5px;
+  color: var(--text-subtle);
+  flex-shrink: 0;
+}
+
+.drawer-empty {
+  font-size: 11px;
+  color: var(--text-muted);
+  padding: 4px;
 }
 
 /* Empty State */
@@ -964,6 +990,7 @@ dialog.modal-dialog::backdrop {
   width: 24px;
   height: 24px;
   border-radius: 50%;
+  background-color: var(--dot-color);
   border: 2px solid transparent;
   cursor: pointer;
   position: relative;
@@ -976,15 +1003,15 @@ dialog.modal-dialog::backdrop {
 
 .color-option.selected {
   transform: scale(1.1);
-  box-shadow: 0 0 0 2px var(--bg-surface), 0 0 0 4px var(--primary);
+  box-shadow: 0 0 0 2px var(--bg-surface), 0 0 0 4px var(--dot-color, var(--primary));
 }
 
-.color-option.color-default { background: #3b82f6; }
-.color-option.color-green   { background: #10b981; }
-.color-option.color-orange  { background: #f59e0b; }
-.color-option.color-red     { background: #ef4444; }
-.color-option.color-purple  { background: #8b5cf6; }
-.color-option.color-teal    { background: #06b6d4; }
+.edit-empty-msg {
+  padding: 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+  text-align: center;
+}
 
 .tabs-header-wrap {
   display: flex;
@@ -1140,8 +1167,9 @@ dialog.modal-dialog::backdrop {
   gap: 8px;
   padding: 8px 12px;
   border-radius: var(--radius-md);
-  background: var(--text-main);
-  color: var(--bg-app);
+  background: #0f172a;
+  color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.2);
   font-size: 11.5px;
   font-weight: 500;
   box-shadow: var(--shadow-md);
@@ -1155,13 +1183,15 @@ dialog.modal-dialog::backdrop {
   transform: translateY(0);
 }
 
+.toast.info {
+  border-left: 3px solid var(--primary);
+}
+
 .toast.success {
-  background: #0f172a;
   border-left: 3px solid var(--accent-green);
 }
 
 .toast.error {
-  background: #0f172a;
   border-left: 3px solid var(--accent-red);
 }
 

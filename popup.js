@@ -1,14 +1,26 @@
 /**
- * Season Saver — Modern Chrome Extension Script
- * Handles session storage, live tab tracking, responsive drag & drop,
+ * Season Saver — Side Panel Extension Script
+ * Handles session storage, live tab tracking, drag & drop,
  * accessible dialogs, and session restoration.
  */
+
+const VALID_COLORS = new Set(['default', 'green', 'orange', 'red', 'purple', 'teal']);
+const VALID_SORTS = new Set([
+  'custom',
+  'date-desc',
+  'date-asc',
+  'tabs-desc',
+  'tabs-asc',
+  'name-asc',
+  'name-desc',
+  'used-desc'
+]);
 
 // DOM Elements
 const sessionNameInput = document.getElementById('sessionName');
 const saveBtn = document.getElementById('saveBtn');
 const quickSaveBtn = document.getElementById('quickSaveBtn');
-const tabCountSpan = document.getElementById('tabCount');
+const tabCountText = document.getElementById('tabCountText');
 const tabCountBadge = document.getElementById('tabCountBadge');
 const sessionsList = document.getElementById('sessionsList');
 const noSessionsMsg = document.getElementById('noSessions');
@@ -44,79 +56,106 @@ let sessions = [];
 let filteredSessions = [];
 let currentFilter = 'all';
 let currentSessionId = null;
-let editingDraft = null; // Isolated draft for Edit modal (prevents unwanted mutation on cancel)
+let editingDraft = null;
 let selectedNewColor = 'default';
 let draggedSessionId = null;
-let lastDeletedSession = null; // For Undo feature
-let undoTimer = null;
+let lastDragOverItem = null;
+let tabCountDebounceTimer = null;
+const openDrawerIds = new Set();
 
-// Initialize the extension popup / side panel
+// Initialize the extension side panel
 document.addEventListener('DOMContentLoaded', initialize);
 
 async function initialize() {
-  // Update version indicator from manifest
   const versionEl = document.getElementById('appVersion');
   if (versionEl && chrome.runtime?.getManifest) {
     versionEl.textContent = `v${chrome.runtime.getManifest().version}`;
   }
 
+  await initPreferences();
   await updateTabCount();
   setupLiveTabListeners();
   await loadSessions();
-  await initTheme();
   setupEventListeners();
 }
 
 /**
- * Live Tab Tracking: updates the live tab badge whenever tabs change in the browser
+ * Live Tab Tracking: updates the live tab badge when tabs/windows change
  */
+function scheduleTabCountUpdate() {
+  if (tabCountDebounceTimer) {
+    clearTimeout(tabCountDebounceTimer);
+  }
+  tabCountDebounceTimer = setTimeout(() => {
+    tabCountDebounceTimer = null;
+    updateTabCount();
+  }, 120);
+}
+
 function setupLiveTabListeners() {
   if (!chrome.tabs) return;
 
-  chrome.tabs.onCreated?.addListener(updateTabCount);
-  chrome.tabs.onRemoved?.addListener(updateTabCount);
-  chrome.tabs.onUpdated?.addListener((tabId, changeInfo) => {
+  chrome.tabs.onCreated?.addListener(scheduleTabCountUpdate);
+  chrome.tabs.onRemoved?.addListener(scheduleTabCountUpdate);
+  chrome.tabs.onAttached?.addListener(scheduleTabCountUpdate);
+  chrome.tabs.onDetached?.addListener(scheduleTabCountUpdate);
+  chrome.tabs.onUpdated?.addListener((_tabId, changeInfo) => {
     if (changeInfo.status === 'complete' || changeInfo.url) {
-      updateTabCount();
+      scheduleTabCountUpdate();
     }
   });
 
   if (chrome.windows) {
     chrome.windows.onFocusChanged?.addListener((windowId) => {
       if (windowId !== chrome.windows.WINDOW_ID_NONE) {
-        updateTabCount();
+        scheduleTabCountUpdate();
       }
     });
   }
 }
 
+async function getCurrentWindowValidTabs() {
+  const tabs = await chrome.tabs.query({ currentWindow: true });
+  return (tabs || []).filter((t) => t.url && isValidUrl(t.url));
+}
+
 async function updateTabCount() {
   try {
-    const tabs = await chrome.tabs.query({ currentWindow: true });
-    const validTabs = (tabs || []).filter((t) => t.url && isValidUrl(t.url));
-    if (tabCountSpan) {
-      tabCountSpan.textContent = validTabs.length;
+    const validTabs = await getCurrentWindowValidTabs();
+    if (tabCountText) {
+      tabCountText.textContent = formatTabCount(validTabs.length);
     }
     if (tabCountBadge) {
-      tabCountBadge.title = `${validTabs.length} valid restorable tabs in current window`;
+      tabCountBadge.title = `${validTabs.length} valid restorable ${validTabs.length === 1 ? 'tab' : 'tabs'} in current window`;
     }
   } catch (error) {
     console.error('Error getting tab count:', error);
-    if (tabCountSpan) tabCountSpan.textContent = '0';
+    if (tabCountText) tabCountText.textContent = '0 tabs';
   }
 }
 
 /**
- * Theme Management
+ * Preferences (Theme & Sort Order)
  */
-async function initTheme() {
-  const savedTheme = await getTheme();
-  themeSelect.value = savedTheme || 'system';
-  applyTheme(savedTheme || 'system');
+async function initPreferences() {
+  let prefs = { theme: 'system', sortOrder: 'custom' };
+  try {
+    const stored = await chrome.storage.sync.get(['theme', 'sortOrder']);
+    if (stored.theme) prefs.theme = stored.theme;
+    if (stored.sortOrder && VALID_SORTS.has(stored.sortOrder)) {
+      prefs.sortOrder = stored.sortOrder;
+    }
+  } catch (error) {
+    console.warn('Error reading preferences:', error);
+  }
+
+  themeSelect.value = prefs.theme;
+  applyTheme(prefs.theme);
+  sortSelect.value = prefs.sortOrder;
 
   themeSelect.addEventListener('change', async (e) => {
     const theme = e.target.value;
-    await saveTheme(theme);
+    await saveSyncSetting('theme', theme);
     applyTheme(theme);
   });
 
@@ -147,21 +186,11 @@ function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', effectiveTheme);
 }
 
-async function getTheme() {
+async function saveSyncSetting(key, value) {
   try {
-    const result = await chrome.storage.sync.get('theme');
-    return result.theme || 'system';
+    await chrome.storage.sync.set({ [key]: value });
   } catch (error) {
-    console.warn('Error reading theme preference:', error);
-    return 'system';
-  }
-}
-
-async function saveTheme(theme) {
-  try {
-    await chrome.storage.sync.set({ theme });
-  } catch (error) {
-    console.warn('Error saving theme preference:', error);
+    console.warn(`Error saving ${key} preference:`, error);
   }
 }
 
@@ -169,23 +198,19 @@ async function saveTheme(theme) {
  * Event Listeners Setup
  */
 function setupEventListeners() {
-  // Save buttons
   saveBtn.addEventListener('click', saveSession);
   quickSaveBtn.addEventListener('click', quickSaveSession);
 
-  // New session color picker
   if (newColorPicker) {
     newColorPicker.addEventListener('click', (e) => {
       const dot = e.target.closest('.color-dot');
       if (dot) {
-        newColorPicker.querySelectorAll('.color-dot').forEach((d) => d.classList.remove('selected'));
-        dot.classList.add('selected');
-        selectedNewColor = dot.dataset.color || 'default';
+        selectedNewColor = sanitizeColor(dot.dataset.color);
+        updateRadioColorSelection(newColorPicker, '.color-dot', selectedNewColor);
       }
     });
   }
 
-  // Keyboard shortcut to save
   sessionNameInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -193,23 +218,23 @@ function setupEventListeners() {
     }
   });
 
-  // Search & Clear Search
   searchInput.addEventListener('input', () => {
-    clearSearchBtn.style.display = searchInput.value ? 'block' : 'none';
+    clearSearchBtn.classList.toggle('hidden', !searchInput.value);
     filterSessions();
   });
 
   clearSearchBtn.addEventListener('click', () => {
     searchInput.value = '';
-    clearSearchBtn.style.display = 'none';
+    clearSearchBtn.classList.add('hidden');
     searchInput.focus();
     filterSessions();
   });
 
-  // Sort
-  sortSelect.addEventListener('change', filterSessions);
+  sortSelect.addEventListener('change', () => {
+    saveSyncSetting('sortOrder', sortSelect.value);
+    filterSessions();
+  });
 
-  // Filter tabs
   filterBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
       filterBtns.forEach((b) => {
@@ -223,7 +248,6 @@ function setupEventListeners() {
     });
   });
 
-  // Import / Export
   importBtn.addEventListener('click', () => importFileInput.click());
   exportBtn.addEventListener('click', exportSessions);
   importFileInput.addEventListener('change', importSessions);
@@ -232,49 +256,28 @@ function setupEventListeners() {
   closeEditModal.addEventListener('click', closeEditModalFn);
   cancelEditBtn.addEventListener('click', closeEditModalFn);
   saveEditBtn.addEventListener('click', saveEditChanges);
+  editSessionName.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      saveEditChanges();
+    }
+  });
+  editModal.addEventListener('close', () => {
+    editingDraft = null;
+  });
 
-  // Modal color picker
   colorPicker.addEventListener('click', (e) => {
     const opt = e.target.closest('.color-option');
     if (opt) {
-      colorPicker.querySelectorAll('.color-option').forEach((c) => c.classList.remove('selected'));
-      opt.classList.add('selected');
+      const color = sanitizeColor(opt.dataset.color);
+      updateRadioColorSelection(colorPicker, '.color-option', color);
       if (editingDraft) {
-        editingDraft.color = opt.dataset.color || 'default';
+        editingDraft.color = color;
       }
     }
   });
 
-  // Close context menu on outside click
-  document.addEventListener('click', (e) => {
-    if (!contextMenu.contains(e.target)) {
-      hideContextMenu();
-    }
-  });
-
-  // Context menu on session item
-  document.addEventListener('contextmenu', (e) => {
-    const sessionItem = e.target.closest('.session-item');
-    if (sessionItem) {
-      e.preventDefault();
-      currentSessionId = sessionItem.dataset.id;
-      showContextMenu(e.clientX, e.clientY);
-    }
-  });
-
-  // Context menu actions
-  contextMenu.addEventListener('click', (e) => {
-    const item = e.target.closest('.context-item');
-    if (item) {
-      const action = item.dataset.action;
-      handleContextAction(action);
-    }
-  });
-
-  // Drag and drop
-  setupDragAndDrop();
-
-  // Fallback click outside dialog backdrop (per modern-web-guidance)
+  // Fallback click outside dialog backdrop
   if (!('closedBy' in HTMLDialogElement.prototype)) {
     editModal.addEventListener('click', (event) => {
       if (event.target !== editModal) return;
@@ -289,104 +292,171 @@ function setupEventListeners() {
       }
     });
   }
+
+  // Context Menu listeners
+  document.addEventListener('click', (e) => {
+    if (!contextMenu.contains(e.target) && !e.target.closest('.more-options-btn')) {
+      hideContextMenu();
+    }
+  });
+
+  document.addEventListener('contextmenu', (e) => {
+    const sessionItem = e.target.closest('.session-item');
+    if (sessionItem) {
+      e.preventDefault();
+      currentSessionId = sessionItem.dataset.id;
+      showContextMenu(e.clientX, e.clientY);
+    } else if (!contextMenu.contains(e.target)) {
+      hideContextMenu();
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && contextMenu.classList.contains('show')) {
+      hideContextMenu();
+    }
+  });
+
+  sessionsList.addEventListener('scroll', hideContextMenu, { passive: true });
+
+  contextMenu.addEventListener('click', (e) => {
+    const item = e.target.closest('.context-item');
+    if (item) {
+      handleContextAction(item.dataset.action);
+    }
+  });
+
+  setupDragAndDrop();
+}
+
+function updateRadioColorSelection(container, selector, activeColor) {
+  container.querySelectorAll(selector).forEach((el) => {
+    const isMatch = el.dataset.color === activeColor;
+    el.classList.toggle('selected', isMatch);
+    el.setAttribute('aria-checked', String(isMatch));
+  });
 }
 
 /**
- * Drag and Drop Logic (Fixed & Robust)
+ * Drag and Drop Logic
  */
+function clearDragIndicators() {
+  if (lastDragOverItem) {
+    lastDragOverItem.classList.remove('drag-over', 'drag-over-bottom');
+    lastDragOverItem = null;
+  }
+}
+
 function setupDragAndDrop() {
   sessionsList.addEventListener('dragover', (e) => {
     e.preventDefault();
     const targetItem = e.target.closest('.session-item');
-    if (!targetItem || targetItem.dataset.id === draggedSessionId) return;
+    if (!targetItem || targetItem.dataset.id === draggedSessionId) {
+      clearDragIndicators();
+      return;
+    }
 
-    // Remove existing drag indicators
-    document.querySelectorAll('.session-item').forEach((item) => {
-      item.classList.remove('drag-over', 'drag-over-bottom');
-    });
+    if (lastDragOverItem && lastDragOverItem !== targetItem) {
+      lastDragOverItem.classList.remove('drag-over', 'drag-over-bottom');
+    }
 
     const rect = targetItem.getBoundingClientRect();
-    const midY = rect.top + rect.height / 2;
+    const insertAfter = e.clientY >= rect.top + rect.height / 2;
 
-    if (e.clientY < midY) {
-      targetItem.classList.add('drag-over');
-    } else {
-      targetItem.classList.add('drag-over-bottom');
-    }
+    targetItem.classList.toggle('drag-over', !insertAfter);
+    targetItem.classList.toggle('drag-over-bottom', insertAfter);
+    lastDragOverItem = targetItem;
   });
 
   sessionsList.addEventListener('dragleave', (e) => {
     const targetItem = e.target.closest('.session-item');
     if (targetItem && !targetItem.contains(e.relatedTarget)) {
       targetItem.classList.remove('drag-over', 'drag-over-bottom');
+      if (lastDragOverItem === targetItem) {
+        lastDragOverItem = null;
+      }
     }
   });
 
   sessionsList.addEventListener('drop', (e) => {
     e.preventDefault();
     const targetItem = e.target.closest('.session-item');
+    const insertAfter = targetItem ? targetItem.classList.contains('drag-over-bottom') : false;
 
-    if (!targetItem || !draggedSessionId || targetItem.dataset.id === draggedSessionId) {
-      document.querySelectorAll('.session-item').forEach((item) => {
-        item.classList.remove('drag-over', 'drag-over-bottom');
-      });
-      return;
-    }
-
-    const insertAfter = targetItem.classList.contains('drag-over-bottom');
-    const targetId = targetItem.dataset.id;
-
-    // Clean up indicator classes
-    document.querySelectorAll('.session-item').forEach((item) => {
-      item.classList.remove('drag-over', 'drag-over-bottom', 'dragging');
+    clearDragIndicators();
+    sessionsList.querySelectorAll('.session-item.dragging').forEach((item) => {
+      item.classList.remove('dragging');
     });
 
-    handleSessionDrop(draggedSessionId, targetId, insertAfter);
+    if (targetItem && draggedSessionId && targetItem.dataset.id !== draggedSessionId) {
+      handleSessionDrop(draggedSessionId, targetItem.dataset.id, insertAfter);
+    }
+
     draggedSessionId = null;
   });
 
   sessionsList.addEventListener('dragend', () => {
-    document.querySelectorAll('.session-item').forEach((item) => {
-      item.classList.remove('dragging', 'drag-over', 'drag-over-bottom');
+    clearDragIndicators();
+    sessionsList.querySelectorAll('.session-item.dragging').forEach((item) => {
+      item.classList.remove('dragging');
     });
     draggedSessionId = null;
   });
 }
 
-function handleSessionDrop(draggedId, targetId, insertAfter) {
+async function handleSessionDrop(draggedId, targetId, insertAfter) {
   if (draggedId === targetId) return;
 
+  // Materialize current sort order into sessions before moving, so cards don't jump
+  const currentSort = sortSelect.value;
+  sessions.sort((a, b) => compareSessions(a, b, currentSort));
+
   const draggedIndex = sessions.findIndex((s) => s.id === draggedId);
-  const targetIndex = sessions.findIndex((s) => s.id === targetId);
+  if (draggedIndex === -1) return;
 
-  if (draggedIndex === -1 || targetIndex === -1) return;
-
-  // Remove dragged item from sessions
   const [draggedItem] = sessions.splice(draggedIndex, 1);
+  const newTargetIndex = sessions.findIndex((s) => s.id === targetId);
+  if (newTargetIndex === -1) {
+    sessions.splice(draggedIndex, 0, draggedItem);
+    return;
+  }
 
-  // Determine new index
-  let newTargetIndex = sessions.findIndex((s) => s.id === targetId);
-  let newIndex = insertAfter ? newTargetIndex + 1 : newTargetIndex;
-
+  const newIndex = insertAfter ? newTargetIndex + 1 : newTargetIndex;
   sessions.splice(newIndex, 0, draggedItem);
 
-  // Update order index for all items
   sessions.forEach((s, idx) => {
     s.order = idx;
   });
 
-  // Switch sort to custom to reflect user's manual ordering
-  sortSelect.value = 'custom';
+  if (sortSelect.value !== 'custom') {
+    sortSelect.value = 'custom';
+    await saveSyncSetting('sortOrder', 'custom');
+  }
 
-  saveSessionsToStorage(sessions).then(() => {
-    filterSessions();
-    showToast('Session reordered', 'success');
-  });
+  await saveSessionsToStorage(sessions);
+  refreshView();
+  showToast('Session reordered', 'success');
 }
 
 /**
  * Save & Quick Save
  */
+function buildSessionFromTabs(name, validTabs, color, createdAt = new Date().toISOString()) {
+  const maxOrder = sessions.reduce((max, s) => Math.max(max, s.order ?? 0), -1);
+  return {
+    id: generateSessionId(),
+    name,
+    urls: validTabs.map((t) => t.url),
+    titles: validTabs.map((t) => t.title || t.url),
+    tabCount: validTabs.length,
+    color: sanitizeColor(color),
+    createdAt,
+    lastUsed: null,
+    useCount: 0,
+    order: maxOrder + 1
+  };
+}
+
 async function saveSession() {
   const name = sessionNameInput.value.trim();
 
@@ -397,10 +467,7 @@ async function saveSession() {
   }
 
   try {
-    const tabs = await chrome.tabs.query({ currentWindow: true });
-    // Filter out internal non-restorable URLs (chrome://, devtools://, etc.)
-    const validTabs = (tabs || []).filter((t) => t.url && isValidUrl(t.url));
-
+    const validTabs = await getCurrentWindowValidTabs();
     if (validTabs.length === 0) {
       showToast('No valid web tabs (http/https) to save in this window', 'error');
       return;
@@ -412,27 +479,13 @@ async function saveSession() {
       return;
     }
 
-    const maxOrder = sessions.reduce((max, s) => Math.max(max, s.order ?? 0), -1);
-
-    const session = {
-      id: Date.now().toString(),
-      name,
-      urls: validTabs.map((t) => t.url),
-      titles: validTabs.map((t) => t.title || t.url),
-      tabCount: validTabs.length,
-      color: selectedNewColor || 'default',
-      createdAt: new Date().toISOString(),
-      lastUsed: null,
-      useCount: 0,
-      order: maxOrder + 1
-    };
-
+    const session = buildSessionFromTabs(name, validTabs, selectedNewColor);
     sessions.push(session);
     await saveSessionsToStorage(sessions);
 
     sessionNameInput.value = '';
-    await loadSessions();
-    showToast(`Session "${name}" saved (${validTabs.length} tabs)`, 'success');
+    refreshView();
+    showToast(`Session "${name}" saved (${formatTabCount(validTabs.length)})`, 'success');
   } catch (error) {
     console.error('Error saving session:', error);
     showToast('Failed to save session', 'error');
@@ -441,9 +494,7 @@ async function saveSession() {
 
 async function quickSaveSession() {
   try {
-    const tabs = await chrome.tabs.query({ currentWindow: true });
-    const validTabs = (tabs || []).filter((t) => t.url && isValidUrl(t.url));
-
+    const validTabs = await getCurrentWindowValidTabs();
     if (validTabs.length === 0) {
       showToast('No valid web tabs to save in this window', 'error');
       return;
@@ -461,26 +512,12 @@ async function quickSaveSession() {
       counter++;
     }
 
-    const maxOrder = sessions.reduce((max, s) => Math.max(max, s.order ?? 0), -1);
-
-    const session = {
-      id: Date.now().toString(),
-      name: finalName,
-      urls: validTabs.map((t) => t.url),
-      titles: validTabs.map((t) => t.title || t.url),
-      tabCount: validTabs.length,
-      color: selectedNewColor || 'default',
-      createdAt: now.toISOString(),
-      lastUsed: null,
-      useCount: 0,
-      order: maxOrder + 1
-    };
-
+    const session = buildSessionFromTabs(finalName, validTabs, selectedNewColor, now.toISOString());
     sessions.push(session);
     await saveSessionsToStorage(sessions);
 
-    await loadSessions();
-    showToast(`Quick-saved "${finalName}" (${validTabs.length} tabs)`, 'success');
+    refreshView();
+    showToast(`Quick-saved "${finalName}" (${formatTabCount(validTabs.length)})`, 'success');
   } catch (error) {
     console.error('Error quick saving session:', error);
     showToast('Failed to quick save session', 'error');
@@ -488,76 +525,72 @@ async function quickSaveSession() {
 }
 
 /**
- * Load & Filter Sessions
+ * Load, Filter & Sort Sessions
  */
 async function loadSessions() {
   try {
     sessions = await getSessions();
-    filterSessions();
-    updateStatistics();
+    refreshView();
   } catch (error) {
     console.error('Error loading sessions:', error);
     showToast('Failed to load sessions', 'error');
   }
 }
 
+function refreshView() {
+  filterSessions();
+  updateStatistics();
+}
+
+function compareSessions(a, b, sortValue) {
+  switch (sortValue) {
+    case 'date-desc':
+      return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
+    case 'date-asc':
+      return new Date(a.createdAt || 0) - new Date(b.createdAt || 0);
+    case 'tabs-desc':
+      return (b.tabCount ?? (b.urls?.length || 0)) - (a.tabCount ?? (a.urls?.length || 0));
+    case 'tabs-asc':
+      return (a.tabCount ?? (a.urls?.length || 0)) - (b.tabCount ?? (b.urls?.length || 0));
+    case 'name-asc':
+      return (a.name || '').localeCompare(b.name || '');
+    case 'name-desc':
+      return (b.name || '').localeCompare(a.name || '');
+    case 'used-desc': {
+      const aUsed = a.lastUsed ? new Date(a.lastUsed) : new Date(0);
+      const bUsed = b.lastUsed ? new Date(b.lastUsed) : new Date(0);
+      return bUsed - aUsed;
+    }
+    case 'custom':
+    default:
+      return (a.order ?? 0) - (b.order ?? 0);
+  }
+}
+
 function filterSessions() {
   const searchTerm = searchInput.value.trim().toLowerCase();
-
-  // Search filter
-  filteredSessions = sessions.filter((session) => {
-    if (!searchTerm) return true;
-    const matchName = (session.name || '').toLowerCase().includes(searchTerm);
-    const matchTitles = (session.titles || []).some((t) => (t || '').toLowerCase().includes(searchTerm));
-    const matchUrls = (session.urls || []).some((u) => (u || '').toLowerCase().includes(searchTerm));
-    return matchName || matchTitles || matchUrls;
-  });
-
-  // Date filter
   const now = new Date();
-  filteredSessions = filteredSessions.filter((session) => {
+  const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+  const monthAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+  const todayStr = now.toDateString();
+
+  filteredSessions = sessions.filter((session) => {
+    if (searchTerm) {
+      const matchName = (session.name || '').toLowerCase().includes(searchTerm);
+      const matchTitles = (session.titles || []).some((t) => (t || '').toLowerCase().includes(searchTerm));
+      const matchUrls = (session.urls || []).some((u) => (u || '').toLowerCase().includes(searchTerm));
+      if (!matchName && !matchTitles && !matchUrls) return false;
+    }
+
+    if (currentFilter === 'all') return true;
     const created = new Date(session.createdAt || 0);
-    switch (currentFilter) {
-      case 'today':
-        return created.toDateString() === now.toDateString();
-      case 'week':
-        const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-        return created >= weekAgo;
-      case 'month':
-        const monthAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-        return created >= monthAgo;
-      case 'all':
-      default:
-        return true;
-    }
+    if (currentFilter === 'today') return created.toDateString() === todayStr;
+    if (currentFilter === 'week') return created >= weekAgo;
+    if (currentFilter === 'month') return created >= monthAgo;
+    return true;
   });
 
-  // Sorting
-  const sortValue = sortSelect.value;
-  filteredSessions.sort((a, b) => {
-    switch (sortValue) {
-      case 'date-desc':
-        return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
-      case 'date-asc':
-        return new Date(a.createdAt || 0) - new Date(b.createdAt || 0);
-      case 'tabs-desc':
-        return (b.tabCount || b.urls?.length || 0) - (a.tabCount || a.urls?.length || 0);
-      case 'tabs-asc':
-        return (a.tabCount || a.urls?.length || 0) - (b.tabCount || b.urls?.length || 0);
-      case 'name-asc':
-        return (a.name || '').localeCompare(b.name || '');
-      case 'name-desc':
-        return (b.name || '').localeCompare(a.name || '');
-      case 'used-desc':
-        const aUsed = a.lastUsed ? new Date(a.lastUsed) : new Date(0);
-        const bUsed = b.lastUsed ? new Date(b.lastUsed) : new Date(0);
-        return bUsed - aUsed;
-      case 'custom':
-      default:
-        return (a.order ?? 0) - (b.order ?? 0);
-    }
-  });
-
+  filteredSessions.sort((a, b) => compareSessions(a, b, sortSelect.value));
   renderSessions();
 }
 
@@ -572,22 +605,25 @@ function renderSessions() {
   }
 
   if (filteredSessions.length === 0) {
-    noSessionsMsg.style.display = 'flex';
+    noSessionsMsg.classList.remove('hidden');
     return;
   }
 
-  noSessionsMsg.style.display = 'none';
+  noSessionsMsg.classList.add('hidden');
 
+  const fragment = document.createDocumentFragment();
   filteredSessions.forEach((session) => {
-    const sessionEl = createSessionElement(session);
-    sessionsList.appendChild(sessionEl);
+    fragment.appendChild(createSessionElement(session));
   });
+  sessionsList.appendChild(fragment);
 }
 
 function createSessionElement(session) {
+  const color = sanitizeColor(session.color);
   const card = document.createElement('div');
-  card.className = `session-item color-${session.color || 'default'}`;
+  card.className = `session-item color-${color}`;
   card.dataset.id = session.id;
+  card.setAttribute('role', 'listitem');
 
   const date = new Date(session.createdAt || Date.now()).toLocaleDateString('en-US', {
     month: 'short',
@@ -596,6 +632,7 @@ function createSessionElement(session) {
 
   const tabCount = session.tabCount ?? (session.urls?.length || 0);
   const useCountStr = session.useCount ? ` • Restored ${session.useCount}x` : '';
+  const isDrawerOpen = openDrawerIds.has(session.id);
 
   card.innerHTML = `
     <div class="session-main-row">
@@ -612,7 +649,7 @@ function createSessionElement(session) {
           <span class="session-name">${escapeHtml(session.name)}</span>
         </div>
         <div class="session-meta-line">
-          <span>${tabCount} tabs</span>
+          <span>${formatTabCount(tabCount)}</span>
           <span>•</span>
           <span>${date}${useCountStr}</span>
         </div>
@@ -632,12 +669,12 @@ function createSessionElement(session) {
             <line x1="12" y1="17" x2="12" y2="21"></line>
           </svg>
         </button>
-        <button type="button" class="action-icon-btn toggle-drawer-btn" title="Expand/collapse tabs" aria-label="Toggle tabs preview">
+        <button type="button" class="action-icon-btn toggle-drawer-btn" title="Expand/collapse tabs" aria-label="Toggle tabs preview" aria-expanded="${isDrawerOpen}">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="6 9 12 15 18 9"></polyline>
           </svg>
         </button>
-        <button type="button" class="action-icon-btn more-options-btn" title="More options" aria-label="More options">
+        <button type="button" class="action-icon-btn more-options-btn" title="More options" aria-label="More options" aria-haspopup="menu">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
             <circle cx="12" cy="12" r="1.5"></circle>
             <circle cx="12" cy="5" r="1.5"></circle>
@@ -647,36 +684,37 @@ function createSessionElement(session) {
       </div>
     </div>
 
-    <!-- Expandable tabs list drawer -->
-    <div class="session-tabs-drawer">
-      <!-- Injected when toggled -->
-    </div>
+    <div class="session-tabs-drawer${isDrawerOpen ? ' open' : ''}"></div>
   `;
 
-  // Restore current window
   card.querySelector('.restore-btn').addEventListener('click', (e) => {
     e.stopPropagation();
     restoreSession(session.id, false);
   });
 
-  // Restore new window
   card.querySelector('.new-window-btn').addEventListener('click', (e) => {
     e.stopPropagation();
     restoreSession(session.id, true);
   });
 
-  // Drawer toggle
   const drawerBtn = card.querySelector('.toggle-drawer-btn');
   const drawer = card.querySelector('.session-tabs-drawer');
+
+  if (isDrawerOpen) {
+    renderDrawerTabs(drawer, session);
+  }
+
   const toggleDrawer = () => {
-    const isOpen = drawer.classList.contains('open');
-    if (isOpen) {
+    const currentlyOpen = drawer.classList.contains('open');
+    if (currentlyOpen) {
       drawer.classList.remove('open');
-      drawerBtn.style.transform = 'rotate(0deg)';
+      drawerBtn.setAttribute('aria-expanded', 'false');
+      openDrawerIds.delete(session.id);
     } else {
       renderDrawerTabs(drawer, session);
       drawer.classList.add('open');
-      drawerBtn.style.transform = 'rotate(180deg)';
+      drawerBtn.setAttribute('aria-expanded', 'true');
+      openDrawerIds.add(session.id);
     }
   };
 
@@ -685,19 +723,19 @@ function createSessionElement(session) {
     toggleDrawer();
   });
 
-  card.querySelector('.session-info').addEventListener('click', () => {
-    toggleDrawer();
-  });
+  card.querySelector('.session-info').addEventListener('click', toggleDrawer);
 
-  // More options context menu trigger
   card.querySelector('.more-options-btn').addEventListener('click', (e) => {
     e.stopPropagation();
+    if (contextMenu.classList.contains('show') && currentSessionId === session.id) {
+      hideContextMenu();
+      return;
+    }
     currentSessionId = session.id;
     const rect = e.currentTarget.getBoundingClientRect();
     showContextMenu(rect.left - 130, rect.bottom + 4);
   });
 
-  // Drag handle events
   const handle = card.querySelector('.drag-handle');
   handle.addEventListener('dragstart', (e) => {
     e.stopPropagation();
@@ -708,6 +746,7 @@ function createSessionElement(session) {
   });
 
   handle.addEventListener('dragend', () => {
+    clearDragIndicators();
     card.classList.remove('dragging');
     draggedSessionId = null;
   });
@@ -720,19 +759,22 @@ function createSessionElement(session) {
  */
 function renderDrawerTabs(drawer, session) {
   drawer.innerHTML = '';
-  const urls = session.urls || [];
-  const titles = session.titles || [];
+  const urls = Array.isArray(session.urls) ? session.urls : [];
+  if (!Array.isArray(session.titles)) {
+    session.titles = urls.slice();
+  }
 
   if (urls.length === 0) {
-    drawer.innerHTML = '<div style="font-size:11px;color:var(--text-muted);padding:4px;">No tabs in this session.</div>';
+    drawer.innerHTML = '<div class="drawer-empty">No tabs in this session.</div>';
     return;
   }
 
+  const fragment = document.createDocumentFragment();
   urls.forEach((url, idx) => {
-    const title = titles[idx] || url;
+    const title = session.titles[idx] || url;
     let domain = '';
     try {
-      domain = new URL(url).hostname.replace('www.', '');
+      domain = new URL(url).hostname.replace(/^www\./, '');
     } catch {
       domain = '';
     }
@@ -740,35 +782,38 @@ function renderDrawerTabs(drawer, session) {
     const item = document.createElement('div');
     item.className = 'drawer-tab-item';
     item.innerHTML = `
-      <a href="${escapeHtml(url)}" target="_blank" class="drawer-tab-link" title="${escapeHtml(title)} (${escapeHtml(url)})">
-        <span class="drawer-tab-icon">🌐</span>
-        <span style="overflow:hidden;text-overflow:ellipsis;">${escapeHtml(title)}</span>
-        ${domain ? `<span style="font-size:9.5px;color:var(--text-subtle);flex-shrink:0;">${escapeHtml(domain)}</span>` : ''}
+      <a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" class="drawer-tab-link" title="${escapeHtml(title)} (${escapeHtml(url)})">
+        <span class="drawer-tab-icon" aria-hidden="true">🌐</span>
+        <span class="drawer-tab-title">${escapeHtml(title)}</span>
+        ${domain ? `<span class="drawer-tab-domain">${escapeHtml(domain)}</span>` : ''}
       </a>
-      <button type="button" class="drawer-tab-remove-btn" title="Remove tab from session">✕</button>
+      <button type="button" class="drawer-tab-remove-btn" title="Remove tab from session" aria-label="Remove tab from session">✕</button>
     `;
 
-    // Click to open individual tab
     item.querySelector('.drawer-tab-link').addEventListener('click', (e) => {
       e.preventDefault();
       chrome.tabs.create({ url, active: true });
     });
 
-    // Remove tab from session
     item.querySelector('.drawer-tab-remove-btn').addEventListener('click', async (e) => {
       e.stopPropagation();
+      if (session.urls.length <= 1) {
+        await deleteSession(session.id);
+        return;
+      }
+
       session.urls.splice(idx, 1);
       session.titles.splice(idx, 1);
       session.tabCount = session.urls.length;
       await saveSessionsToStorage(sessions);
-      renderDrawerTabs(drawer, session);
-      filterSessions();
-      updateStatistics();
+      refreshView();
       showToast('Tab removed from session', 'info');
     });
 
-    drawer.appendChild(item);
+    fragment.appendChild(item);
   });
+
+  drawer.appendChild(fragment);
 }
 
 /**
@@ -784,18 +829,27 @@ async function restoreSession(sessionId, inNewWindow = false) {
 
     showToast(`Restoring "${session.name}"...`, 'info');
 
+    let windowId = null;
+    if (!inNewWindow && chrome.windows?.getCurrent) {
+      try {
+        const currentWindow = await chrome.windows.getCurrent();
+        windowId = currentWindow?.id ?? null;
+      } catch {
+        windowId = null;
+      }
+    }
+
     const response = await chrome.runtime.sendMessage({
       action: 'restoreSession',
       session,
       sessionId,
-      inNewWindow
+      inNewWindow,
+      windowId
     });
 
     if (response && response.success) {
       const windowMsg = inNewWindow ? ' in a new window' : '';
-      showToast(`Restored ${response.tabsOpened} tabs${windowMsg}`, 'success');
-
-      // Reload sessions to refresh lastUsed and useCount
+      showToast(`Restored ${formatTabCount(response.tabsOpened)}${windowMsg}`, 'success');
       await loadSessions();
     } else {
       showToast(response?.error || 'Failed to restore session', 'error');
@@ -816,22 +870,11 @@ function openEditModal(sessionId) {
     return;
   }
 
-  // Deep-clone into isolated draft so Cancel or backdrop click won't mutate data
-  editingDraft = {
-    id: session.id,
-    name: session.name,
-    color: session.color || 'default',
-    urls: [...(session.urls || [])],
-    titles: [...(session.titles || [])]
-  };
+  editingDraft = cloneSession(session);
+  editingDraft.color = sanitizeColor(editingDraft.color);
 
   editSessionName.value = editingDraft.name;
-
-  // Update color options in modal
-  colorPicker.querySelectorAll('.color-option').forEach((opt) => {
-    opt.classList.toggle('selected', opt.dataset.color === editingDraft.color);
-  });
-
+  updateRadioColorSelection(colorPicker, '.color-option', editingDraft.color);
   renderTabsInEdit();
 
   if (typeof editModal.showModal === 'function') {
@@ -848,17 +891,18 @@ function renderTabsInEdit() {
   tabsListInEdit.innerHTML = '';
 
   if (editingDraft.urls.length === 0) {
-    tabsListInEdit.innerHTML = '<div style="padding:8px;font-size:11px;color:var(--text-muted);text-align:center;">All tabs removed. Add or cancel.</div>';
+    tabsListInEdit.innerHTML = '<div class="edit-empty-msg">All tabs removed. Cancel to keep session or restore tabs.</div>';
     return;
   }
 
+  const fragment = document.createDocumentFragment();
   editingDraft.urls.forEach((url, index) => {
     const title = editingDraft.titles[index] || url;
     const tabItem = document.createElement('div');
     tabItem.className = 'tab-item';
     tabItem.innerHTML = `
       <span class="tab-title" title="${escapeHtml(title)}">${escapeHtml(title)}</span>
-      <button type="button" class="tab-remove" title="Remove tab">✕</button>
+      <button type="button" class="tab-remove" title="Remove tab" aria-label="Remove tab">✕</button>
     `;
 
     tabItem.querySelector('.tab-remove').addEventListener('click', () => {
@@ -867,8 +911,9 @@ function renderTabsInEdit() {
       renderTabsInEdit();
     });
 
-    tabsListInEdit.appendChild(tabItem);
+    fragment.appendChild(tabItem);
   });
+  tabsListInEdit.appendChild(fragment);
 }
 
 function closeEditModalFn() {
@@ -895,26 +940,26 @@ async function saveEditChanges() {
     return;
   }
 
-  // Check name conflict
   const duplicate = sessions.some(
     (s) => s.id !== editingDraft.id && s.name.toLowerCase() === newName.toLowerCase()
   );
   if (duplicate) {
     showToast('Another session with this name already exists', 'error');
+    editSessionName.focus();
     return;
   }
 
   const targetIndex = sessions.findIndex((s) => s.id === editingDraft.id);
   if (targetIndex !== -1) {
     sessions[targetIndex].name = newName;
-    sessions[targetIndex].color = editingDraft.color || 'default';
+    sessions[targetIndex].color = sanitizeColor(editingDraft.color);
     sessions[targetIndex].urls = [...editingDraft.urls];
     sessions[targetIndex].titles = [...editingDraft.titles];
     sessions[targetIndex].tabCount = editingDraft.urls.length;
 
     await saveSessionsToStorage(sessions);
     closeEditModalFn();
-    await loadSessions();
+    refreshView();
     showToast('Session updated successfully', 'success');
   }
 }
@@ -938,10 +983,11 @@ async function duplicateSession(sessionId) {
     }
 
     const maxOrder = sessions.reduce((max, s) => Math.max(max, s.order ?? 0), -1);
+    const cloned = cloneSession(original);
 
     const newSession = {
-      ...original,
-      id: Date.now().toString() + Math.random().toString(36).substring(2, 6),
+      ...cloned,
+      id: generateSessionId(),
       name: newName,
       createdAt: new Date().toISOString(),
       lastUsed: null,
@@ -952,7 +998,7 @@ async function duplicateSession(sessionId) {
     sessions.push(newSession);
     await saveSessionsToStorage(sessions);
 
-    await loadSessions();
+    refreshView();
     showToast(`Duplicated "${newName}"`, 'success');
   } catch (error) {
     console.error('Error duplicating session:', error);
@@ -961,7 +1007,7 @@ async function duplicateSession(sessionId) {
 }
 
 /**
- * Delete Session with Undo
+ * Delete Session with Isolated Per-Toast Undo
  */
 async function deleteSession(sessionId) {
   try {
@@ -971,22 +1017,24 @@ async function deleteSession(sessionId) {
       return;
     }
 
-    lastDeletedSession = { ...sessionToDelete };
+    const deletedSnapshot = cloneSession(sessionToDelete);
+    openDrawerIds.delete(sessionId);
     sessions = sessions.filter((s) => s.id !== sessionId);
     await saveSessionsToStorage(sessions);
+    refreshView();
 
-    await loadSessions();
+    let restored = false;
+    showToastWithUndo(`Deleted "${deletedSnapshot.name}"`, async () => {
+      if (restored) return;
+      restored = true;
 
-    showToastWithUndo(`Deleted "${sessionToDelete.name}"`, async () => {
-      if (lastDeletedSession) {
-        sessions.push(lastDeletedSession);
-        // Re-sort to preserve order
+      if (!sessions.some((s) => s.id === deletedSnapshot.id)) {
+        sessions.push(deletedSnapshot);
         sessions.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
         await saveSessionsToStorage(sessions);
-        lastDeletedSession = null;
-        await loadSessions();
-        showToast('Session restored', 'success');
+        refreshView();
       }
+      showToast('Session restored', 'success');
     });
   } catch (error) {
     console.error('Error deleting session:', error);
@@ -1011,6 +1059,9 @@ async function addCurrentTabToSession(sessionId) {
       return;
     }
 
+    if (!Array.isArray(session.urls)) session.urls = [];
+    if (!Array.isArray(session.titles)) session.titles = session.urls.slice();
+
     if (session.urls.includes(activeTab.url)) {
       showToast('This tab is already in the session', 'info');
       return;
@@ -1021,7 +1072,7 @@ async function addCurrentTabToSession(sessionId) {
     session.tabCount = session.urls.length;
 
     await saveSessionsToStorage(sessions);
-    await loadSessions();
+    refreshView();
     showToast(`Added "${activeTab.title || activeTab.url}" to ${session.name}`, 'success');
   } catch (error) {
     console.error('Error adding current tab:', error);
@@ -1040,7 +1091,6 @@ function showContextMenu(clientX, clientY) {
   const menuWidth = contextMenu.offsetWidth || 180;
   const menuHeight = contextMenu.offsetHeight || 220;
 
-  // Viewport bounds checking
   let posX = clientX;
   let posY = clientY;
 
@@ -1097,50 +1147,48 @@ function handleContextAction(action) {
 /**
  * Export / Import
  */
-async function exportSessions() {
+function downloadJsonFile(filename, data) {
+  const json = JSON.stringify(data, null, 2);
+  const blob = new Blob([json], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function exportSessions() {
   try {
     if (sessions.length === 0) {
       showToast('No sessions to export', 'info');
       return;
     }
 
-    const data = JSON.stringify(sessions, null, 2);
-    const blob = new Blob([data], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `season-saver-backup-${new Date().toISOString().split('T')[0]}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-
-    showToast(`Exported ${sessions.length} sessions`, 'success');
+    const filename = `season-saver-backup-${new Date().toISOString().split('T')[0]}.json`;
+    downloadJsonFile(filename, sessions);
+    showToast(`Exported ${sessions.length} ${sessions.length === 1 ? 'session' : 'sessions'}`, 'success');
   } catch (error) {
     console.error('Error exporting sessions:', error);
     showToast('Failed to export sessions', 'error');
   }
 }
 
-async function exportSingleSession(sessionId) {
+function exportSingleSession(sessionId) {
   try {
     const session = sessions.find((s) => s.id === sessionId);
     if (!session) return;
 
-    const data = JSON.stringify([session], null, 2);
-    const blob = new Blob([data], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
+    const safeName = session.name
+      .trim()
+      .replace(/[^\p{L}\p{N}]+/gu, '-')
+      .replace(/^-+|-+$/g, '')
+      .toLowerCase() || 'session';
 
-    const a = document.createElement('a');
-    a.href = url;
-    const safeName = session.name.replace(/[^a-z0-9]/gi, '-').toLowerCase();
-    a.download = `session-${safeName}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-
+    downloadJsonFile(`session-${safeName}.json`, [session]);
     showToast(`Exported "${session.name}"`, 'success');
   } catch (error) {
     console.error('Error exporting session:', error);
@@ -1164,36 +1212,52 @@ async function importSessions(event) {
     const maxOrder = sessions.reduce((max, s) => Math.max(max, s.order ?? 0), -1);
 
     for (const item of importedData) {
-      if (!item.name || !Array.isArray(item.urls) || item.urls.length === 0) {
+      if (!item || typeof item.name !== 'string' || !item.name.trim() || !Array.isArray(item.urls)) {
         continue;
       }
 
-      // Validating urls
-      const validUrls = item.urls.filter((u) => u && isValidUrl(u));
+      const rawTitles = Array.isArray(item.titles) ? item.titles : [];
+      const validUrls = [];
+      const validTitles = [];
+
+      item.urls.forEach((u, idx) => {
+        if (typeof u === 'string' && isValidUrl(u)) {
+          validUrls.push(u);
+          const rawTitle = rawTitles[idx];
+          validTitles.push(typeof rawTitle === 'string' && rawTitle.trim() ? rawTitle : u);
+        }
+      });
+
       if (validUrls.length === 0) continue;
 
-      // Ensure titles array matches urls
-      const titles = Array.isArray(item.titles) && item.titles.length === validUrls.length
-        ? item.titles
-        : validUrls.map((u) => u);
-
-      let finalName = item.name;
+      const baseName = item.name.trim().slice(0, 50);
+      let finalName = baseName;
       let suffix = 1;
       while (sessions.some((s) => s.name.toLowerCase() === finalName.toLowerCase())) {
-        finalName = `${item.name} (${suffix})`;
+        finalName = `${baseName} (${suffix})`;
         suffix++;
       }
 
+      const createdAt = item.createdAt && !Number.isNaN(Date.parse(item.createdAt))
+        ? new Date(item.createdAt).toISOString()
+        : new Date().toISOString();
+
+      const lastUsed = item.lastUsed && !Number.isNaN(Date.parse(item.lastUsed))
+        ? new Date(item.lastUsed).toISOString()
+        : null;
+
+      const useCount = Number.isInteger(item.useCount) && item.useCount >= 0 ? item.useCount : 0;
+
       const newSession = {
-        id: Date.now().toString() + Math.random().toString(36).substring(2, 7),
+        id: generateSessionId(),
         name: finalName,
         urls: validUrls,
-        titles,
+        titles: validTitles,
         tabCount: validUrls.length,
-        color: item.color || 'default',
-        createdAt: item.createdAt || new Date().toISOString(),
-        lastUsed: item.lastUsed || null,
-        useCount: item.useCount || 0,
+        color: sanitizeColor(item.color),
+        createdAt,
+        lastUsed,
+        useCount,
         order: maxOrder + 1 + count
       };
 
@@ -1203,8 +1267,8 @@ async function importSessions(event) {
 
     if (count > 0) {
       await saveSessionsToStorage(sessions);
-      await loadSessions();
-      showToast(`Imported ${count} session(s) successfully`, 'success');
+      refreshView();
+      showToast(`Imported ${count} ${count === 1 ? 'session' : 'sessions'} successfully`, 'success');
     } else {
       showToast('No valid sessions found in file', 'error');
     }
@@ -1226,12 +1290,11 @@ function updateStatistics() {
   if (totalSessionsSpan) totalSessionsSpan.textContent = totalSessions;
   if (totalTabsSpan) totalTabsSpan.textContent = totalTabs;
 
-  // Find most restored session by useCount or lastUsed
   const withUsage = sessions.filter((s) => (s.useCount || 0) > 0 || s.lastUsed);
   if (withUsage.length > 0) {
     withUsage.sort((a, b) => (b.useCount || 0) - (a.useCount || 0) || new Date(b.lastUsed || 0) - new Date(a.lastUsed || 0));
     const most = withUsage[0].name;
-    mostUsedSpan.textContent = most.length > 12 ? `${most.substring(0, 11)}…` : most;
+    mostUsedSpan.textContent = most;
     mostUsedSpan.title = most;
   } else {
     mostUsedSpan.textContent = '-';
@@ -1259,6 +1322,32 @@ async function saveSessionsToStorage(sessionsToSave) {
 /**
  * Utilities & Toasts
  */
+function generateSessionId() {
+  if (globalThis.crypto?.randomUUID) {
+    return globalThis.crypto.randomUUID();
+  }
+  return Date.now().toString(36) + Math.random().toString(36).substring(2, 8);
+}
+
+function cloneSession(session) {
+  const urls = Array.isArray(session.urls) ? [...session.urls] : [];
+  const titles = Array.isArray(session.titles) ? [...session.titles] : [...urls];
+  return {
+    ...session,
+    urls,
+    titles,
+    tabCount: urls.length
+  };
+}
+
+function sanitizeColor(color) {
+  return VALID_COLORS.has(color) ? color : 'default';
+}
+
+function formatTabCount(count) {
+  return `${count} ${count === 1 ? 'tab' : 'tabs'}`;
+}
+
 function isValidUrl(string) {
   try {
     const url = new URL(string);
@@ -1287,7 +1376,6 @@ function showToast(message, type = 'info') {
   toast.textContent = message;
   container.appendChild(toast);
 
-  // Trigger entrance
   requestAnimationFrame(() => {
     toast.classList.add('show');
   });
@@ -1302,8 +1390,6 @@ function showToastWithUndo(message, onUndo) {
   const container = document.getElementById('toastContainer');
   if (!container) return;
 
-  if (undoTimer) clearTimeout(undoTimer);
-
   const toast = document.createElement('div');
   toast.className = 'toast info';
 
@@ -1315,10 +1401,20 @@ function showToastWithUndo(message, onUndo) {
   undoBtn.className = 'toast-undo-btn';
   undoBtn.textContent = 'Undo';
 
-  undoBtn.addEventListener('click', () => {
-    onUndo();
+  let dismissed = false;
+  const dismissToast = () => {
+    if (dismissed) return;
+    dismissed = true;
     toast.classList.remove('show');
-    setTimeout(() => toast.remove(), 200);
+    setTimeout(() => toast.remove(), 250);
+  };
+
+  const timer = setTimeout(dismissToast, 5000);
+
+  undoBtn.addEventListener('click', () => {
+    clearTimeout(timer);
+    dismissToast();
+    onUndo();
   });
 
   toast.appendChild(textSpan);
@@ -1328,9 +1424,4 @@ function showToastWithUndo(message, onUndo) {
   requestAnimationFrame(() => {
     toast.classList.add('show');
   });
-
-  undoTimer = setTimeout(() => {
-    toast.classList.remove('show');
-    setTimeout(() => toast.remove(), 250);
-  }, 5000);
 }
